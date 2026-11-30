@@ -1,6 +1,7 @@
 import path from 'path';
 import puppeteer, { Browser, Page } from 'puppeteer';
 import { createExclusiveRunner } from '../lib/runExclusive';
+import { closeBrowser } from '../lib/closeBrowser';
 import { materialSummaryFrom } from './materialSummary';
 import { extractProductFacts } from './productFacts';
 
@@ -256,13 +257,7 @@ class ProductScraper {
       });
       throw new Error(`Failed to scrape product details: ${error instanceof Error ? error.message : 'Unknown error'}`);
     } finally {
-      if (browser) {
-        try {
-          await browser.close();
-        } catch (error) {
-          console.error('Error closing browser:', error);
-        }
-      }
+      if (browser) await closeBrowser(browser);
     }
   }
 
