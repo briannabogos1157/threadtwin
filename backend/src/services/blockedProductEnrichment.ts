@@ -186,7 +186,7 @@ export async function enrichBlockedProductWithManus(
   const create = deps.create ?? createManusStructuredTask;
   const read = deps.read ?? readManusDupeTask;
   const sleep = deps.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
-  const maxWaitMs = deps.maxWaitMs ?? (Number(process.env.BLOCKED_ENRICH_MAX_WAIT_MS) || 200_000);
+  const maxWaitMs = deps.maxWaitMs ?? (Number(process.env.BLOCKED_ENRICH_MAX_WAIT_MS) || 170_000);
   const pollIntervalMs = deps.pollIntervalMs ?? (Number(process.env.MANUS_POLL_INTERVAL_MS) || 4_000);
 
   const taskId = await create(enrichmentPrompt(productUrl), BLOCKED_PRODUCT_SCHEMA);

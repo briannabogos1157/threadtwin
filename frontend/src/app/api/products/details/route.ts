@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-
-export const maxDuration = 300;
 import { getBackendCandidateUrls } from '@/lib/backendCandidates';
 import { formatMaterialLabel } from '@/lib/formatMaterialLabel';
+
+export const maxDuration = 300;
 
 function stringList(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
