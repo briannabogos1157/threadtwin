@@ -1,5 +1,6 @@
 import dotenv from 'dotenv';
 import type { Product } from '../types/product';
+import { redactSecret } from '../lib/redactSecret';
 
 dotenv.config();
 
@@ -44,12 +45,6 @@ function sleep(ms: number): Promise<void> {
 
 function getApiKey(): string | undefined {
   return process.env.MANUS_API_KEY?.trim();
-}
-
-/** Drop the live key if a client error echoes the header value. */
-export function redactSecret(message: string, secret: string | undefined): string {
-  if (!secret || !message.includes(secret)) return message;
-  return message.split(secret).join('[redacted]');
 }
 
 function collectAssistantText(task: ManusTaskResponse): string {

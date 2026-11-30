@@ -2,12 +2,14 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getBackendCandidateUrls } from '@/lib/backendCandidates';
 import { formatMaterialLabel } from '@/lib/formatMaterialLabel';
 
+export const maxDuration = 300;
+
 function stringList(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value.filter((item): item is string => typeof item === 'string' && item.trim() !== '');
 }
 
-/** Scrape + optional Manus fallback can take several minutes. */
+/** A scrape with retries, then a search-index lookup when the retailer blocks it. */
 const ANALYZE_TIMEOUT_MS = Number(process.env.PRODUCT_ANALYZE_PROXY_TIMEOUT_MS) || 480_000;
 
 function buildDescription(data: Record<string, unknown>): string {
@@ -74,6 +76,8 @@ function mapAnalyzeToProduct(
     fit: stringList(data.fit),
     construction: stringList(data.construction),
     care: stringList(data.careInstructions),
+    retailer: typeof data.retailer === 'string' ? data.retailer : undefined,
+    source: data.source === 'search-fallback' ? 'search-fallback' : undefined,
   };
 }
 
