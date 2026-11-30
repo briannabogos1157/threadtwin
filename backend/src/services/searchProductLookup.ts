@@ -152,11 +152,38 @@ export function productFromOrganicResults(requestedUrl: string, response: unknow
       careInstructions: [],
       images: image ? [image] : [],
       url: canonical,
-      retailer,
+      retailer: retailer ?? (text(result.source) || undefined),
       source: 'search-fallback',
     };
   }
   return null;
+}
+
+/** Listing-title words that describe the listing, not the product. */
+const LISTING_NOISE = new Set(['by', 'nwt', 'new', 'women', 'womens', 'men', 'mens', 's', 'top', 'tops']);
+
+/**
+ * A seller is the retailer when it names the host ("Free People" for
+ * freepeople.com) or a sub-brand in the path ("FP Movement" for /fpmovement/).
+ */
+function sellerIsRetailer(seller: string, productUrl: string): boolean {
+  const name = squash(seller);
+  if (!name) return false;
+  const brand = squash(hostBrand(productUrl));
+  if (name.includes(brand) || brand.includes(name)) return true;
+  return new URL(productUrl).pathname.split('/').some((part) => part && squash(part) === name);
+}
+
+/**
+ * Listing titles add brand and listing words around the product name:
+ * "Free People Fp Movement Women's Restoration Layer". Drop those and compare
+ * what is left, so "Yarn Dye Stripe Restoration Layer" stays a different item.
+ */
+function listingWords(title: string, ignore: Set<string>): string {
+  return words(title.replace(/['’]/g, ''))
+    .split(' ')
+    .filter((word) => word && !ignore.has(word) && !LISTING_NOISE.has(word))
+    .join(' ');
 }
 
 /**
@@ -164,13 +191,14 @@ export function productFromOrganicResults(requestedUrl: string, response: unknow
  * when the seller is the same retailer and the title is the same product name.
  */
 export function withShoppingDetails(product: SearchProductDetails, response: unknown): SearchProductDetails {
-  const brand = squash(hostBrand(product.url));
-  const wanted = words(product.name);
-
   for (const item of asList(asRecord(response)?.shopping_results)) {
-    const seller = squash(text(item.source));
-    if (!seller || !(seller.includes(brand) || brand.includes(seller))) continue;
-    if (words(text(item.title)) !== wanted) continue;
+    const seller = text(item.source);
+    if (!sellerIsRetailer(seller, product.url)) continue;
+
+    const ignore = new Set(
+      [seller, product.retailer ?? '', hostBrand(product.url)].flatMap((name) => words(name).split(' ')).filter(Boolean)
+    );
+    if (listingWords(text(item.title), ignore) !== listingWords(product.name, ignore)) continue;
 
     const price = product.price > 0 ? product.price : positiveAmount(item.extracted_price) ?? 0;
     const oldPrice = positiveAmount(item.extracted_old_price);
@@ -182,7 +210,7 @@ export function withShoppingDetails(product: SearchProductDetails, response: unk
       originalPrice: onSale ? oldPrice : product.originalPrice,
       onSale: onSale || product.onSale,
       images: image ? [image] : product.images,
-      retailer: product.retailer ?? (text(item.source) || undefined),
+      retailer: product.retailer ?? (seller || undefined),
     };
   }
   return product;

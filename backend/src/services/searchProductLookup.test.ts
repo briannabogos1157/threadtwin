@@ -112,6 +112,12 @@ describe('productFromOrganicResults', () => {
     assert.equal(product?.availability, '');
   });
 
+  it("uses the result's source as the retailer when the title has no suffix", () => {
+    const product = productFromOrganicResults(FP, organic({ ...fpResult, title: 'Restoration Layer', source: 'Free People' }));
+    assert.equal(product?.name, 'Restoration Layer');
+    assert.equal(product?.retailer, 'Free People');
+  });
+
   it('rejects a bot-check title', () => {
     assert.equal(productFromOrganicResults(FP, organic({ ...fpResult, title: 'Access Denied' })), null);
   });
@@ -139,6 +145,26 @@ describe('withShoppingDetails', () => {
     assert.equal(product.originalPrice, 98);
     assert.equal(product.onSale, true);
     assert.deepEqual(product.images, ['https://fp.example/x.jpg']);
+  });
+
+  it('accepts the sub-brand seller and a cluttered listing title (live Free People results)', () => {
+    const product = withShoppingDetails({ ...base, price: 48, retailer: 'Free People' }, {
+      shopping_results: [
+        { title: "Free People Fp Movement Women's Yarn Dye Stripe Restoration Layer", source: 'FP Movement', extracted_price: 58, thumbnail: 'https://g.example/stripe.jpg' },
+        { title: 'Restoration Yarn Dye Logo Layer Top by FP Movement', source: 'FP Movement', extracted_price: 58, thumbnail: 'https://g.example/logo.jpg' },
+        { title: "Free People Tops Nwt Free People Fp Movement Women's Restoration Layer", source: 'FP Movement', extracted_price: 48, thumbnail: 'https://g.example/layer.jpg' },
+      ],
+    });
+    assert.deepEqual(product.images, ['https://g.example/layer.jpg']);
+    assert.equal(product.price, 48);
+  });
+
+  it('ignores the same product sold by another store', () => {
+    const product = withShoppingDetails(base, {
+      shopping_results: [{ title: "Free People Movement FP Movement Women's Restoration Layer", source: 'The Outside Society', extracted_price: 48, thumbnail: 'https://g.example/x.jpg' }],
+    });
+    assert.deepEqual(product.images, []);
+    assert.equal(product.price, 0);
   });
 
   it('ignores a different product from the same retailer', () => {
