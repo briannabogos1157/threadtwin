@@ -6,8 +6,8 @@ import rateLimit from 'express-rate-limit';
 import path from 'path';
 import scraper from './services/scraper';
 import similarityScorer from './services/similarity';
-import { analyzeProductUrlWithManus, isManusConfigured } from './services/manus.service';
-import { enrichBlockedProductWithManus } from './services/blockedProductEnrichment';
+import { isManusConfigured } from './services/manus.service';
+import { isSerpApiConfigured, lookupProductWithSerpApi } from './services/searchProductLookup';
 import { resolveScrapeFailure } from './services/analyzeBlocked';
 import { canonicalProductUrl } from './lib/canonicalProductUrl';
 import { dedupeInFlight } from './lib/dedupeInFlight';
@@ -176,6 +176,7 @@ app.get('/api/health', (_req: Request, res: Response) => {
       stats: cache.getStats()
     },
     manusConfigured: isManusConfigured(),
+    serpApiConfigured: isSerpApiConfigured(),
   };
   res.json(status);
 });
@@ -209,17 +210,12 @@ async function analyzeUncached(url: string): Promise<AnalyzeOutcome> {
     const recovered = await resolveScrapeFailure({
       scrapeMessage: scrapeMsg,
       canonicalUrl: url,
-      manusConfigured: isManusConfigured(),
-      enrichBlocked: enrichBlockedProductWithManus,
-      fallback: analyzeProductUrlWithManus,
+      lookupConfigured: isSerpApiConfigured(),
+      lookup: lookupProductWithSerpApi,
     });
     if (!recovered.ok) return recovered;
     productDetails = recovered.product;
-    if ('source' in recovered.product && recovered.product.source === 'manus-fallback') {
-      console.log('[analyze] blocked-page Manus fallback OK:', recovered.product.name);
-    } else {
-      console.log('[analyze] Manus fallback OK:', recovered.product.name);
-    }
+    console.log('[analyze] search lookup OK:', recovered.product.name);
   }
 
   cache.set(url, productDetails);

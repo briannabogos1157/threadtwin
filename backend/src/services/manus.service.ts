@@ -1,5 +1,6 @@
 import dotenv from 'dotenv';
 import type { Product } from '../types/product';
+import { redactSecret } from '../lib/redactSecret';
 
 dotenv.config();
 
@@ -44,12 +45,6 @@ function sleep(ms: number): Promise<void> {
 
 function getApiKey(): string | undefined {
   return process.env.MANUS_API_KEY?.trim();
-}
-
-/** Drop the live key if a client error echoes the header value. */
-export function redactSecret(message: string, secret: string | undefined): string {
-  if (!secret || !message.includes(secret)) return message;
-  return message.split(secret).join('[redacted]');
 }
 
 function collectAssistantText(task: ManusTaskResponse): string {
@@ -237,22 +232,18 @@ async function manusV2(path: string, init?: RequestInit): Promise<unknown> {
 }
 
 /** v2 task.create with a JSON schema. Returns when Manus accepts the job. */
-export async function createManusStructuredTask(prompt: string, schema: unknown): Promise<string> {
+export async function createManusDupeTask(prompt: string): Promise<string> {
   const created = await manusV2('task.create', {
     method: 'POST',
     body: JSON.stringify({
       message: { content: prompt },
       agent_profile: 'standard',
       interactive_mode: false,
-      structured_output_schema: schema,
+      structured_output_schema: DUPE_OUTPUT_SCHEMA,
     }),
   }) as { task_id?: string };
   if (!created.task_id) throw new Error('Manus response missing task id');
   return created.task_id;
-}
-
-export async function createManusDupeTask(prompt: string): Promise<string> {
-  return createManusStructuredTask(prompt, DUPE_OUTPUT_SCHEMA);
 }
 
 function messageText(value: unknown): string {

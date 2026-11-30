@@ -1,4 +1,4 @@
-import type { BlockedProductDetails } from './blockedProductEnrichment';
+import type { SearchProductDetails } from './searchProductLookup';
 import { isRetailerBlock } from '../lib/retailerBlock';
 
 export type AnalyzeFailure = {
@@ -7,72 +7,42 @@ export type AnalyzeFailure = {
   body: Record<string, unknown>;
 };
 
-export type AnalyzeSuccess<T> = {
+export type AnalyzeSuccess = {
   ok: true;
-  product: T;
+  product: SearchProductDetails;
 };
 
-function blockedOutcome(scrapeMessage: string): AnalyzeFailure {
-  return {
-    ok: false,
-    status: 502,
-    body: {
-      error: 'Failed to analyze product',
-      details: scrapeMessage,
-    },
-  };
-}
-
 /**
- * Scrape already failed. A retailer block may use one structured Manus lookup.
- * Any other failure keeps the previous fallback. A block Manus cannot verify
- * stays on the blocked response.
+ * Scrape already failed. Look the exact product up in the search index. When
+ * that finds nothing, the response keeps the scraper's message so the page can
+ * still tell a retailer block from other failures.
  */
-export async function resolveScrapeFailure<T>(args: {
+export async function resolveScrapeFailure(args: {
   scrapeMessage: string;
   canonicalUrl: string;
-  manusConfigured: boolean;
-  enrichBlocked: (url: string) => Promise<BlockedProductDetails | null>;
-  fallback: (url: string) => Promise<T>;
-}): Promise<AnalyzeFailure | AnalyzeSuccess<BlockedProductDetails | T>> {
-  if (isRetailerBlock(args.scrapeMessage)) {
-    if (!args.manusConfigured) return blockedOutcome(args.scrapeMessage);
-    try {
-      const product = await args.enrichBlocked(args.canonicalUrl);
-      if (!product?.name) return blockedOutcome(args.scrapeMessage);
-      return { ok: true, product };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      console.error('[analyze] blocked-page Manus fallback failed:', message);
-      return blockedOutcome(args.scrapeMessage);
-    }
-  }
+  lookupConfigured: boolean;
+  lookup: (url: string) => Promise<SearchProductDetails | null>;
+}): Promise<AnalyzeFailure | AnalyzeSuccess> {
+  const failure = (extra: Record<string, unknown> = {}): AnalyzeFailure => ({
+    ok: false,
+    status: 502,
+    body: { error: 'Failed to analyze product', details: args.scrapeMessage, ...extra },
+  });
 
-  if (!args.manusConfigured) {
-    return {
-      ok: false,
-      status: 502,
-      body: {
-        error: 'Failed to analyze product',
-        details: args.scrapeMessage,
-        hint: 'Add MANUS_API_KEY to backend/.env for automatic fallback when sites block scraping.',
-      },
-    };
+  if (!args.lookupConfigured) {
+    return failure({ hint: 'Add SERPAPI_KEY to backend/.env to look up products when a retailer blocks scraping.' });
   }
 
   try {
-    const product = await args.fallback(args.canonicalUrl);
-    return { ok: true, product };
+    const product = await args.lookup(args.canonicalUrl);
+    if (product?.name) return { ok: true, product };
+    return failure();
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    console.error('[analyze] Manus fallback failed:', message);
-    return {
-      ok: false,
-      status: 502,
-      body: {
-        error: 'Failed to analyze product',
-        details: `${args.scrapeMessage} | Manus: ${message}`,
-      },
-    };
+    console.error('[analyze] search lookup failed:', message);
+    // A block keeps its own message; other failures show both.
+    return isRetailerBlock(args.scrapeMessage)
+      ? failure()
+      : failure({ details: `${args.scrapeMessage} | Search lookup: ${message}` });
   }
 }

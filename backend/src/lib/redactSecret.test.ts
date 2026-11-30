@@ -1,6 +1,6 @@
 import assert from 'assert';
 import { describe, it } from 'node:test';
-import { redactSecret } from './manus.service';
+import { redactSecret } from '../lib/redactSecret';
 
 describe('redactSecret', () => {
   it('removes a secret that a client error echoed', () => {
