@@ -1,14 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import axios from 'axios';
+import { backendBaseUrl, backendHeaders } from '@/lib/backendCandidates';
 
-const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:3002';
+const BACKEND_URL = backendBaseUrl();
 
 // Configure axios with the correct backend URL
 const api = axios.create({
   baseURL: BACKEND_URL,
-  headers: {
-    'Content-Type': 'application/json',
-  },
+  headers: backendHeaders({ 'Content-Type': 'application/json' }),
 });
 
 export async function GET(request: NextRequest) {
@@ -26,7 +25,6 @@ export async function GET(request: NextRequest) {
       query,
       environment: process.env.NODE_ENV,
       backendUrl: BACKEND_URL,
-      headers: api.defaults.headers
     });
 
     const response = await api.get(`/api/products/search?query=${query}`);

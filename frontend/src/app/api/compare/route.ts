@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getBackendCandidateUrls } from '@/lib/backendCandidates';
+import { backendHeaders, getBackendCandidateUrls } from '@/lib/backendCandidates';
 
 const COMPARE_PROXY_MS = Number(process.env.COMPARE_PROXY_TIMEOUT_MS) || 130_000;
 
@@ -25,7 +25,7 @@ export async function POST(request: NextRequest) {
       try {
         const response = await fetch(`${base}/api/compare`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: backendHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify(body),
           signal: controller.signal,
         });

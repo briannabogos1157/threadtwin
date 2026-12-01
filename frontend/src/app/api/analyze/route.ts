@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import axios from 'axios';
-import { getBackendCandidateUrls } from '@/lib/backendCandidates';
+import { backendHeaders, getBackendCandidateUrls } from '@/lib/backendCandidates';
 
 const TIMEOUT_MS = Number(process.env.ANALYZE_PROXY_TIMEOUT_MS) || 480_000;
 
@@ -18,7 +18,7 @@ export async function POST(request: NextRequest) {
     for (const base of bases) {
       try {
         const response = await axios.post(`${base}/api/analyze`, { url }, {
-          headers: { 'Content-Type': 'application/json' },
+          headers: backendHeaders({ 'Content-Type': 'application/json' }),
           timeout: TIMEOUT_MS,
           validateStatus: () => true,
         });
