@@ -30,12 +30,13 @@ export interface DupeSearchResult {
   match: MatchBreakdown;
 }
 
+/** First match wins, so a "sweater dress" or "t-shirt dress" is a dress. */
 const PRODUCT_TYPES: Array<[RegExp, string]> = [
+  [/\bdress(es)?\b/i, 'dress'],
   [/\bt-?shirts?\b|\btees?\b/i, 't-shirt'],
   [/\bhoodies?\b/i, 'hoodie'],
   [/\bsweatshirts?\b/i, 'sweatshirt'],
   [/\bsweaters?\b|\bjumpers?\b/i, 'sweater'],
-  [/\bdresses?\b/i, 'dress'],
   [/\bjeans\b/i, 'jeans'],
   [/\btrousers?\b|\bpants\b/i, 'trousers'],
   [/\bskirts?\b/i, 'skirt'],

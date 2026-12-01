@@ -37,6 +37,10 @@ describe('dupe search', () => {
     );
     assert.equal(inferProductType('Contrast Print Regular Fit T-Shirt'), 't-shirt');
     assert.equal(inferProductType('Off Duty T-Shirt', 'A soft tee'), 't-shirt');
+    assert.equal(inferProductType('Rowan Barrel Sweater Dress Set'), 'dress');
+    assert.equal(inferProductType('Ribbed Maxi Dresses'), 'dress');
+    assert.equal(inferProductType('Cotton T-Shirt Dress'), 'dress');
+    assert.equal(inferProductType('Cable Knit Sweater'), 'sweater');
   });
 
   it('keeps analyzed fabric, fit, price, and sale price on the search product', () => {
