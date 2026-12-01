@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getBackendCandidateUrls } from '@/lib/backendCandidates';
+import { backendHeaders, getBackendCandidateUrls } from '@/lib/backendCandidates';
 
 const STATUS_TIMEOUT_MS = 20_000;
 
@@ -23,6 +23,7 @@ export async function GET(
     try {
       const response = await fetch(`${base}/api/dupes/find/${encodeURIComponent(searchId)}`, {
         method: 'GET',
+        headers: backendHeaders(),
         signal: controller.signal,
         cache: 'no-store',
       });

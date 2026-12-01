@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 
-const backendBase =
-  process.env.NEXT_PUBLIC_BACKEND_URL ||
-  process.env.NEXT_PUBLIC_API_URL ||
-  'http://localhost:3002';
+import { backendBaseUrl, backendHeaders } from '@/lib/backendCandidates';
+
+const backendBase = backendBaseUrl();
 
 export async function PATCH(
   request: NextRequest,
@@ -15,7 +14,7 @@ export async function PATCH(
 
     const response = await fetch(`${backendBase}/api/dupes/${encodeURIComponent(id)}/status`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: backendHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(body),
     });
 

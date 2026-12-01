@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getBackendCandidateUrls } from '@/lib/backendCandidates';
+import { backendHeaders, getBackendCandidateUrls } from '@/lib/backendCandidates';
 import { formatMaterialLabel } from '@/lib/formatMaterialLabel';
 
 export const maxDuration = 300;
@@ -109,7 +109,7 @@ export async function GET(request: NextRequest) {
     try {
       const response = await fetch(`${base}/api/analyze`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: backendHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ url: canonicalUrl }),
         signal: controller.signal,
       });

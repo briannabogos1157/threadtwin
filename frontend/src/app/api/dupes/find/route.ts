@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getBackendCandidateUrls } from '@/lib/backendCandidates';
+import { backendHeaders, getBackendCandidateUrls } from '@/lib/backendCandidates';
 
 const FIND_TIMEOUT_MS = Number(process.env.DUPE_SEARCH_PROXY_TIMEOUT_MS) || 30_000;
 
@@ -15,7 +15,7 @@ export async function POST(request: NextRequest) {
       try {
         const response = await fetch(`${base}/api/dupes/find`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: backendHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify(body),
           signal: controller.signal,
         });

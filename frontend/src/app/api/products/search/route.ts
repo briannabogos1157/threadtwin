@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getBackendCandidateUrls } from '@/lib/backendCandidates';
+import { backendHeaders, getBackendCandidateUrls } from '@/lib/backendCandidates';
 
 const SEARCH_TIMEOUT_MS = Number(process.env.PRODUCT_SEARCH_PROXY_TIMEOUT_MS) || 420_000;
 
@@ -22,7 +22,7 @@ export async function GET(request: NextRequest) {
     try {
       const response = await fetch(`${base}/api/products/search?query=${q}`, {
         method: 'GET',
-        headers: { Accept: 'application/json' },
+        headers: backendHeaders({ Accept: 'application/json' }),
         signal: controller.signal,
       });
 

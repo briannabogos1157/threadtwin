@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 
-const backendBase =
-  process.env.NEXT_PUBLIC_BACKEND_URL ||
-  process.env.NEXT_PUBLIC_API_URL ||
-  'http://localhost:3002';
+import { backendBaseUrl, backendHeaders } from '@/lib/backendCandidates';
+
+const backendBase = backendBaseUrl();
 
 export async function GET(request: NextRequest) {
   try {
@@ -11,7 +10,7 @@ export async function GET(request: NextRequest) {
     const qs = searchParams.toString();
     const url = `${backendBase}/api/dupes${qs ? `?${qs}` : ''}`;
 
-    const response = await fetch(url, { cache: 'no-store' });
+    const response = await fetch(url, { cache: 'no-store', headers: backendHeaders() });
     const data = await response.json().catch(() => ({}));
 
     if (!response.ok) {
