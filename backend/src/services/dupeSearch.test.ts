@@ -2,7 +2,6 @@ import assert from 'assert';
 import { afterEach, describe, it } from 'node:test';
 import {
   inferProductType,
-  interpretDupeAnswer,
   isDupeSearchUnavailable,
   normalizeSearchProduct,
   productUrlRejection,
@@ -12,6 +11,7 @@ import {
   scoreCandidates,
   startDupeSearch,
   type DupeSearchProduct,
+  type DupeSearchResult,
 } from './dupeSearch';
 
 const ORIGINAL: DupeSearchProduct = {
@@ -37,6 +37,8 @@ describe('dupe search', () => {
     );
     assert.equal(inferProductType('Contrast Print Regular Fit T-Shirt'), 't-shirt');
     assert.equal(inferProductType('Off Duty T-Shirt', 'A soft tee'), 't-shirt');
+    assert.equal(inferProductType('Rowan Barrel Sweater Dress Set'), 'dress');
+    assert.equal(inferProductType('Ribbed Maxi Dresses'), 'dress');
   });
 
   it('keeps analyzed fabric, fit, price, and sale price on the search product', () => {
@@ -129,125 +131,89 @@ describe('dupe search', () => {
     );
   });
 
-  it('treats an explicit empty product list differently from a completion with no answer', () => {
-    const empty = interpretDupeAnswer(ORIGINAL, {
-      structured: { success: true, value: { products: [] }, error: null },
-    });
-    assert.equal(empty.outcome, 'none');
-    assert.equal(empty.returnedCount, 0);
-
-    const failedExtraction = interpretDupeAnswer(ORIGINAL, {
-      structured: { success: false, value: { products: [] }, error: 'Failed to extract structured output' },
-    });
-    assert.equal(failedExtraction.outcome, 'unusable');
-
-    const noAnswer = interpretDupeAnswer(ORIGINAL, { assistantText: '', structured: null });
-    assert.equal(noAnswer.outcome, 'unusable');
-    assert.equal(noAnswer.reason, 'completed with no assistant response');
-  });
-
-  it('parses fenced JSON and rejects a category page without inventing products', () => {
-    const parsed = interpretDupeAnswer(ORIGINAL, {
-      assistantText: '```json\n{"products":[{"name":"Real Cotton Tee","retailer":"Shop","url":"https://shop.example-retailer.com/products/real-cotton-tee","imageUrl":null,"currentPrice":25,"originalPrice":null,"currency":"USD","fabric":"100% cotton","fit":"Regular","construction":["knit"],"care":[],"availability":"in_stock"},{"name":"Category","retailer":"Shop","url":"https://shop.example-retailer.com/collections/tees","imageUrl":null,"currentPrice":20,"originalPrice":null,"currency":"USD","fabric":null,"fit":null,"construction":[],"care":[],"availability":"unknown"}]}\n```',
-    });
-    assert.equal(parsed.outcome, 'results');
-    assert.equal(parsed.returnedCount, 2);
-    assert.equal(parsed.results.length, 1);
-    assert.equal(parsed.results[0].name, 'Real Cotton Tee');
-    assert.equal(parsed.results[0].fabric, '100% cotton');
-    assert.equal(parsed.results[0].match.fabric, 100);
-    assert.equal(parsed.rejected.length, 1);
-    assert.equal(parsed.rejected[0].reason, 'category page');
-
-    const malformed = interpretDupeAnswer(ORIGINAL, { assistantText: 'I found a few shirts.' });
-    assert.equal(malformed.outcome, 'unusable');
-  });
-
-  it('treats a missing or rejected Manus key as unavailable', () => {
-    assert.equal(isDupeSearchUnavailable('MANUS_API_KEY is not configured'), true);
-    assert.equal(
-      isDupeSearchUnavailable('Manus create task failed: 401 {"message":"api key has been deleted or does not exist"}'),
-      true
-    );
+  it('treats a missing or rejected search key as unavailable', () => {
+    assert.equal(isDupeSearchUnavailable('SERPAPI_KEY is not configured'), true);
+    assert.equal(isDupeSearchUnavailable('SerpApi 401: Invalid API key.'), true);
     assert.equal(isDupeSearchUnavailable('Scrape timeout'), false);
   });
 });
 
-describe('dupe search tasks', () => {
+describe('dupe search jobs', () => {
   afterEach(() => {
     resetDupeSearches();
   });
 
-  it('creates one Manus task when Find Dupes is clicked twice for the same product', async () => {
+  const tee: DupeSearchResult = {
+    name: 'Real Cotton Tee',
+    retailer: 'Shop',
+    url: 'https://www.google.com/search?ibp=oshop&prds=1',
+    imageUrl: '',
+    price: 25,
+    originalPrice: null,
+    onSale: false,
+    fabric: '',
+    match: { total: 0 } as DupeSearchResult['match'],
+  };
+
+  it('returns finished results from the start call', async () => {
+    const job = await startDupeSearch(ORIGINAL, async () => [tee]);
+    assert.equal(job.status, 'complete');
+    assert.equal(job.outcome, 'results');
+    assert.equal(job.results?.length, 1);
+    assert.deepEqual(await readDupeSearch(job.searchId), job);
+  });
+
+  it('reports no results as a finished search, not an error', async () => {
+    const job = await startDupeSearch(ORIGINAL, async () => []);
+    assert.equal(job.status, 'complete');
+    assert.equal(job.outcome, 'none');
+    assert.deepEqual(job.results, []);
+    assert.equal(job.error, undefined);
+  });
+
+  it('runs one search when Find Dupes is clicked twice at once', async () => {
     let calls = 0;
-    const create = async () => {
+    const search = async () => {
       calls += 1;
       await new Promise((resolve) => setTimeout(resolve, 20));
-      return 'task-abc12345';
+      return [tee];
     };
-    const [first, second] = await Promise.all([
-      startDupeSearch(ORIGINAL, create),
-      startDupeSearch(ORIGINAL, create),
-    ]);
+    const [first, second] = await Promise.all([startDupeSearch(ORIGINAL, search), startDupeSearch(ORIGINAL, search)]);
     assert.equal(calls, 1);
-    assert.equal(first.searchId, 'task-abc12345');
     assert.equal(second.searchId, first.searchId);
-    assert.equal(first.status, 'searching');
   });
 
-  it('keeps searching when a status check fails and returns saved results after completion', async () => {
-    await startDupeSearch(ORIGINAL, async () => 'task-abc12345');
-    const still = await readDupeSearch('task-abc12345', async () => {
-      throw new Error('socket hang up');
-    });
-    assert.equal(still?.status, 'searching');
-
-    const done = await readDupeSearch('task-abc12345', async () => ({
-      phase: 'finished',
-      assistantText: '',
-      structured: {
-        success: true,
-        value: {
-          products: [{
-            name: 'Real Cotton Tee',
-            retailer: 'shop.example-retailer.com',
-            url: 'https://shop.example-retailer.com/products/real-cotton-tee',
-            imageUrl: 'https://cdn.example-retailer.com/tee.jpg',
-            currentPrice: 25,
-            originalPrice: null,
-            currency: 'USD',
-            fabric: '100% cotton',
-            fit: 'Regular',
-            construction: ['knit'],
-            care: [],
-            availability: 'in_stock',
-          }],
-        },
-        error: null,
-      },
-    }));
-    assert.equal(done?.status, 'complete');
-    assert.equal(done?.outcome, 'results');
-    assert.equal(done?.results?.length, 1);
-    assert.equal(done?.results?.[0].name, 'Real Cotton Tee');
-
-    const cached = await readDupeSearch('task-abc12345', async () => {
-      throw new Error('should not read Manus again');
-    });
-    assert.equal(cached?.status, 'complete');
-    assert.equal(cached?.results?.length, 1);
+  it('reuses a recent search and searches again after 30 minutes', async () => {
+    let calls = 0;
+    let clock = 1_000;
+    const search = async () => {
+      calls += 1;
+      return [tee];
+    };
+    const first = await startDupeSearch(ORIGINAL, search, () => clock);
+    clock += 29 * 60_000;
+    assert.equal((await startDupeSearch(ORIGINAL, search, () => clock)).searchId, first.searchId);
+    clock += 2 * 60_000;
+    assert.notEqual((await startDupeSearch(ORIGINAL, search, () => clock)).searchId, first.searchId);
+    assert.equal(calls, 2);
   });
 
-  it('marks a failed Manus task unavailable without inventing products', async () => {
-    await startDupeSearch(ORIGINAL, async () => 'task-failed1');
-    const failed = await readDupeSearch('task-failed1', async () => ({
-      phase: 'failed',
-      error: 'agent stopped',
-      assistantText: '',
-      structured: null,
-    }));
-    assert.equal(failed?.status, 'unavailable');
-    assert.equal(failed?.error, 'Dupe search is temporarily unavailable');
-    assert.equal(failed?.results, undefined);
+  it('passes a search failure to the caller and stores nothing', async () => {
+    await assert.rejects(
+      () => startDupeSearch(ORIGINAL, async () => {
+        throw new Error('SerpApi 401: Invalid API key.');
+      }),
+      /401/
+    );
+    let calls = 0;
+    await startDupeSearch(ORIGINAL, async () => {
+      calls += 1;
+      return [];
+    });
+    assert.equal(calls, 1);
+  });
+
+  it('returns null for a search this instance never ran', async () => {
+    assert.equal(await readDupeSearch('unknown-search-id'), null);
   });
 });

@@ -1,6 +1,6 @@
 import { dedupeInFlight } from '../lib/dedupeInFlight';
 import similarityScorer, { type MatchBreakdown } from './similarity';
-import { createManusDupeTask, readManusDupeTask, type DupeManusRead } from './manus.service';
+import { randomUUID } from 'crypto';
 
 export interface DupeSearchProduct {
   name: string;
@@ -30,12 +30,13 @@ export interface DupeSearchResult {
   match: MatchBreakdown;
 }
 
+/** First match wins, so a "sweater dress" or "t-shirt dress" is a dress. */
 const PRODUCT_TYPES: Array<[RegExp, string]> = [
+  [/\bdress(es)?\b/i, 'dress'],
   [/\bt-?shirts?\b|\btees?\b/i, 't-shirt'],
   [/\bhoodies?\b/i, 'hoodie'],
   [/\bsweatshirts?\b/i, 'sweatshirt'],
   [/\bsweaters?\b|\bjumpers?\b/i, 'sweater'],
-  [/\bdresses?\b/i, 'dress'],
   [/\bjeans\b/i, 'jeans'],
   [/\btrousers?\b|\bpants\b/i, 'trousers'],
   [/\bskirts?\b/i, 'skirt'],
@@ -60,6 +61,16 @@ export function inferProductType(name: string, description = ''): string {
     if (pattern.test(text)) return label;
   }
   return '';
+}
+
+/** True when the text names this product type anywhere, e.g. "Knit Sweater Dress" names a dress. */
+export function mentionsProductType(text: string, type: string): boolean {
+  const entry = PRODUCT_TYPES.find(([, label]) => label === type);
+  return entry ? entry[0].test(text) : words(text).includes(type.toLowerCase());
+}
+
+function words(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
 export function parseMoney(value: unknown): number {
@@ -222,157 +233,11 @@ function safeHref(value: string): string {
   }
 }
 
-export function dupeSearchPrompt(product: DupeSearchProduct): string {
-  const price = product.price && product.price > 0 ? `$${product.price}` : 'unknown';
-  const original = product.onSale && product.originalPrice
-    ? `$${product.originalPrice} (on sale; current price is ${price})`
-    : 'not on sale';
-
-  return `Search for several real alternatives to this analyzed clothing product.
-Use product type, fabric, fit, construction, description, and overall design to judge similarity.
-Prefer products that are currently purchasable and in stock.
-Price may be displayed or used to skip an item. A lower price must not make a product more similar.
-Every url must be a direct product page you actually found. Reject homepages, search-result pages, category pages, and guessed URLs.
-Do not invent fabric, fit, price, or availability. Use null or an empty list when the page does not state that fact.
-Do not return this source product URL.
-If you cannot find valid products, return {"products":[]}.
-
-Return ONLY this JSON object, with no explanation before or after it:
-{"products":[{"name":"Product name","retailer":"Retailer name","url":"https://real-direct-product-url","imageUrl":"https://... or null","currentPrice":29.99,"originalPrice":39.99,"currency":"USD","fabric":"100% Cotton","fit":"Regular","construction":["crew neck","wide sleeves"],"care":[],"availability":"in_stock"}]}
-
-Name: ${product.name}
-Product type: ${product.productType || 'unknown'}
-Retailer: ${product.retailer || 'unknown'}
-Source URL: ${product.url || 'unknown'}
-Fabric: ${product.fabric || product.fabricComposition?.join(', ') || 'unknown'}
-Fit: ${product.fit?.join(', ') || 'unknown'}
-Construction: ${product.construction?.join(', ') || 'unknown'}
-Care: ${product.care?.join(', ') || 'unknown'}
-Current price: ${price}
-Original price: ${original}
-Description: ${(product.description || '').slice(0, 500)}`;
-}
-
 export function isDupeSearchUnavailable(message: string): boolean {
-  return /not configured|401|api key has been deleted|temporarily unavailable/i.test(message);
+  return /not configured|401|invalid api key|temporarily unavailable/i.test(message);
 }
 
-export type DupeSearchOutcome = 'results' | 'none' | 'unusable';
-
-export interface RejectedDupe {
-  name: string;
-  url: string;
-  reason: string;
-}
-
-export interface InterpretedDupeAnswer {
-  outcome: DupeSearchOutcome;
-  reason?: string;
-  results: DupeSearchResult[];
-  rejected: RejectedDupe[];
-  returnedCount: number;
-}
-
-const COULD_NOT_RETURN = 'Dupe search could not return results';
-
-export function interpretDupeAnswer(
-  original: DupeSearchProduct,
-  input: { assistantText?: string; structured?: { success: boolean; value: unknown; error?: string | null } | null }
-): InterpretedDupeAnswer {
-  if (input.structured) {
-    if (!input.structured.success) {
-      return {
-        outcome: 'unusable',
-        reason: input.structured.error || 'structured output extraction failed',
-        results: [],
-        rejected: [],
-        returnedCount: 0,
-      };
-    }
-    return reviewProductList(original, input.structured.value);
-  }
-
-  const text = (input.assistantText || '').trim();
-  if (!text) {
-    return {
-      outcome: 'unusable',
-      reason: 'completed with no assistant response',
-      results: [],
-      rejected: [],
-      returnedCount: 0,
-    };
-  }
-  const parsed = extractJson(text);
-  if (!parsed || typeof parsed !== 'object') {
-    return {
-      outcome: 'unusable',
-      reason: 'assistant response was not valid JSON',
-      results: [],
-      rejected: [],
-      returnedCount: 0,
-    };
-  }
-  return reviewProductList(original, parsed);
-}
-
-function reviewProductList(original: DupeSearchProduct, payload: unknown): InterpretedDupeAnswer {
-  const record = payload && typeof payload === 'object' ? payload as Record<string, unknown> : null;
-  const list = Array.isArray(payload)
-    ? payload
-    : record && Array.isArray(record.products)
-      ? record.products
-      : record && Array.isArray(record.dupes)
-        ? record.dupes
-        : null;
-  if (!list) {
-    return {
-      outcome: 'unusable',
-      reason: 'response did not contain a products array',
-      results: [],
-      rejected: [],
-      returnedCount: 0,
-    };
-  }
-  if (list.length === 0) {
-    return { outcome: 'none', results: [], rejected: [], returnedCount: 0 };
-  }
-
-  const sourceUrl = original.url ? safeHref(original.url) : '';
-  const rejected: RejectedDupe[] = [];
-  const accepted: unknown[] = [];
-  for (const item of list) {
-    if (!item || typeof item !== 'object') {
-      rejected.push({ name: '', url: '', reason: 'malformed product' });
-      continue;
-    }
-    const product = item as Record<string, unknown>;
-    const name = String(product.name ?? product.title ?? '').trim();
-    const url = String(product.url ?? product.link ?? '').trim();
-    const reason = !name ? 'missing name' : productUrlRejection(url);
-    const href = reason ? '' : safeHref(url);
-    if (!name || reason || !href) {
-      rejected.push({ name, url, reason: reason || 'invalid URL' });
-      continue;
-    }
-    if (href === sourceUrl) {
-      rejected.push({ name, url: href, reason: 'source product' });
-      continue;
-    }
-    accepted.push(product);
-  }
-
-  const results = scoreCandidates(original, accepted);
-  if (results.length === 0) {
-    return {
-      outcome: 'unusable',
-      reason: 'no returned product passed validation',
-      results: [],
-      rejected,
-      returnedCount: list.length,
-    };
-  }
-  return { outcome: 'results', results, rejected, returnedCount: list.length };
-}
+export type DupeSearchOutcome = 'results' | 'none';
 
 export interface DupeSearchJobView {
   searchId: string;
@@ -385,18 +250,19 @@ export interface DupeSearchJobView {
 
 interface StoredDupeSearch {
   id: string;
-  product: DupeSearchProduct;
   productKey: string;
-  status: 'searching' | 'complete' | 'unavailable';
-  outcome?: DupeSearchOutcome;
+  status: 'complete';
+  outcome: DupeSearchOutcome;
   createdAt: number;
-  results?: DupeSearchResult[];
-  error?: string;
-  read?: Promise<DupeSearchJobView>;
+  results: DupeSearchResult[];
 }
 
+/** A finished search is reused for this long, so a second click does not spend another search. */
+const REUSE_MS = 30 * 60_000;
+const MAX_STORED = 500;
+
 const jobs = new Map<string, StoredDupeSearch>();
-const runningByProduct = new Map<string, string>();
+const latestByProduct = new Map<string, string>();
 const creating = new Map<string, Promise<DupeSearchJobView>>();
 
 export function productSearchKey(product: DupeSearchProduct): string {
@@ -406,135 +272,62 @@ export function productSearchKey(product: DupeSearchProduct): string {
 
 export function resetDupeSearches(): void {
   jobs.clear();
-  runningByProduct.clear();
+  latestByProduct.clear();
   creating.clear();
 }
 
 function viewOf(job: StoredDupeSearch): DupeSearchJobView {
-  const showError = job.status === 'unavailable' || job.outcome === 'unusable';
   return {
     searchId: job.id,
     status: job.status,
     outcome: job.outcome,
     createdAt: job.createdAt,
-    results: job.status === 'complete' && job.outcome !== 'unusable' ? job.results || [] : undefined,
-    error: showError ? job.error || 'Dupe search is temporarily unavailable' : undefined,
+    results: job.results,
   };
 }
 
+function remember(job: StoredDupeSearch): void {
+  if (jobs.size >= MAX_STORED) {
+    const oldest = jobs.keys().next().value;
+    if (oldest) jobs.delete(oldest);
+  }
+  jobs.set(job.id, job);
+  latestByProduct.set(job.productKey, job.id);
+}
+
+/**
+ * Run the search now and return the finished job. The response carries the
+ * results, so the page does not need to come back for them; on Vercel a later
+ * request can reach an instance that never saw this search.
+ */
 export async function startDupeSearch(
   product: DupeSearchProduct,
-  create: (prompt: string) => Promise<string> = createManusDupeTask
+  search: (product: DupeSearchProduct) => Promise<DupeSearchResult[]>,
+  now: () => number = Date.now
 ): Promise<DupeSearchJobView> {
   const productKey = productSearchKey(product);
-  const existingId = runningByProduct.get(productKey);
-  const existing = existingId ? jobs.get(existingId) : undefined;
-  if (existing?.status === 'searching') return viewOf(existing);
+  const recentId = latestByProduct.get(productKey);
+  const recent = recentId ? jobs.get(recentId) : undefined;
+  if (recent && now() - recent.createdAt < REUSE_MS) return viewOf(recent);
 
   return dedupeInFlight(creating, productKey, async () => {
-    const againId = runningByProduct.get(productKey);
-    const again = againId ? jobs.get(againId) : undefined;
-    if (again?.status === 'searching') return viewOf(again);
-
-    const taskId = await create(dupeSearchPrompt(product));
+    const results = await search(product);
     const job: StoredDupeSearch = {
-      id: taskId,
-      product,
+      id: randomUUID(),
       productKey,
-      status: 'searching',
-      createdAt: Date.now(),
+      status: 'complete',
+      outcome: results.length ? 'results' : 'none',
+      createdAt: now(),
+      results,
     };
-    jobs.set(taskId, job);
-    runningByProduct.set(productKey, taskId);
+    remember(job);
+    console.log('Dupe search:', job.id, job.outcome, 'shown', results.length);
     return viewOf(job);
   });
 }
 
-export async function readDupeSearch(
-  searchId: string,
-  readTask: (taskId: string) => Promise<DupeManusRead> = readManusDupeTask
-): Promise<DupeSearchJobView | null> {
+/** A search this instance ran. Searches finish when started, so this only re-reads one. */
+export async function readDupeSearch(searchId: string): Promise<DupeSearchJobView | null> {
   const job = jobs.get(searchId);
-  if (!job) return null;
-  if (job.status !== 'searching') return viewOf(job);
-  if (job.read) return job.read;
-
-  job.read = readSearchingJob(job, readTask).finally(() => {
-    job.read = undefined;
-  });
-  return job.read;
-}
-
-function finishJob(job: StoredDupeSearch): void {
-  if (runningByProduct.get(job.productKey) === job.id) runningByProduct.delete(job.productKey);
-}
-
-async function readSearchingJob(
-  job: StoredDupeSearch,
-  readTask: (taskId: string) => Promise<DupeManusRead>
-): Promise<DupeSearchJobView> {
-  try {
-    const task = await readTask(job.id);
-    console.log('Dupe search status:', job.id, task.phase);
-    if (task.phase === 'searching') return viewOf(job);
-    if (task.phase === 'failed') {
-      job.status = 'unavailable';
-      job.error = 'Dupe search is temporarily unavailable';
-      finishJob(job);
-      console.error('Dupe search failed:', task.error || 'Manus task failed');
-      return viewOf(job);
-    }
-
-    const interpreted = interpretDupeAnswer(job.product, {
-      assistantText: task.assistantText,
-      structured: task.structured,
-    });
-    job.status = 'complete';
-    job.outcome = interpreted.outcome;
-    job.results = interpreted.outcome === 'unusable' ? undefined : interpreted.results;
-    job.error = interpreted.outcome === 'unusable' ? COULD_NOT_RETURN : undefined;
-    finishJob(job);
-    console.log(
-      'Dupe search answer:',
-      job.id,
-      interpreted.outcome,
-      'returned',
-      interpreted.returnedCount,
-      'shown',
-      interpreted.results.length,
-      'rejected',
-      interpreted.rejected.map((item) => `${item.reason}: ${item.url || item.name}`).join('; ') || 'none',
-      interpreted.reason || ''
-    );
-    return viewOf(job);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (isDupeSearchUnavailable(message)) {
-      job.status = 'unavailable';
-      job.error = 'Dupe search is temporarily unavailable';
-      if (runningByProduct.get(job.productKey) === job.id) runningByProduct.delete(job.productKey);
-      console.error('Dupe search unavailable:', message);
-      return viewOf(job);
-    }
-    console.warn('Dupe search status check failed; still searching:', message);
-    return viewOf(job);
-  }
-}
-
-function extractJson(text: string): unknown {
-  if (!text) return null;
-  const fence = text.match(/```(?:json)?\s*([\s\S]*?)```/);
-  const raw = (fence ? fence[1] : text).trim();
-  try {
-    return JSON.parse(raw);
-  } catch {
-    const start = raw.indexOf('{');
-    const end = raw.lastIndexOf('}');
-    if (start === -1 || end <= start) return null;
-    try {
-      return JSON.parse(raw.slice(start, end + 1));
-    } catch {
-      return null;
-    }
-  }
+  return job ? viewOf(job) : null;
 }

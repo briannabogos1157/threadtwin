@@ -101,7 +101,7 @@ export default function DupeFinder() {
       }
       applyUpdate(data);
     } catch {
-      // A single status request can time out while Manus is still working.
+      // One failed status request is not a failed search; the next poll tries again.
     }
   };
 
@@ -127,6 +127,8 @@ export default function DupeFinder() {
         );
       }
       applyUpdate(data);
+      // A finished search carries its results; asking again could reach a server that never saw it.
+      if (dupeSearchIsFinished(String(data.status || ''))) return;
       void pollSearch(data.searchId);
       pollRef.current = window.setInterval(() => {
         void pollSearch(data.searchId);

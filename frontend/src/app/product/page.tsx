@@ -391,8 +391,13 @@ export default function Product() {
         setSearchError(data.error || 'Dupe search is temporarily unavailable');
         return;
       }
-      rememberDupeSearch(originalProduct.url, data.searchId);
       applySearchUpdate(data);
+      // A finished search carries its results; asking again could reach a server that never saw it.
+      if (dupeSearchIsFinished(data.status || '')) {
+        clearDupeSearch();
+        return;
+      }
+      rememberDupeSearch(originalProduct.url, data.searchId);
       beginPolling(data.searchId);
     } catch (err: any) {
       setSearching(false);

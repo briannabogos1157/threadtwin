@@ -1,6 +1,18 @@
 import { canonicalProductUrl } from '../lib/canonicalProductUrl';
 import { sameExactProduct } from '../lib/exactProduct';
-import { redactSecret } from '../lib/redactSecret';
+import {
+  getSerpApiKey,
+  hostBrand,
+  isSerpApiConfigured,
+  serpApiFetcher,
+  serpApiUrl,
+  squash,
+  words,
+  type FetchJson,
+} from '../lib/serpApi';
+
+export { hostBrand, isSerpApiConfigured };
+export type { FetchJson };
 
 /**
  * Product details read from Google's index through SerpApi when the retailer
@@ -24,23 +36,9 @@ export interface SearchProductDetails {
   source: 'search-fallback';
 }
 
-export type FetchJson = (url: string) => Promise<unknown>;
-
-const SERPAPI_ENDPOINT = 'https://serpapi.com/search.json';
-const REQUEST_TIMEOUT_MS = 15_000;
 const UNUSABLE_NAME = /^(product|access denied|page not found|just a moment|attention required|robot check)$/i;
 /** Path segments that say where a product lives, not what it is. */
 const GENERIC_SEGMENTS = new Set(['shop', 'products', 'product', 'p', 'dp', 'pd', 'ip', 'item', 'items', 'en', 'us', 'en-us']);
-/** SerpApi reports an empty result page as an error message rather than an empty list. */
-const NO_RESULTS = /hasn't returned any results/i;
-
-function getApiKey(): string | undefined {
-  return process.env.SERPAPI_KEY?.trim() || undefined;
-}
-
-export function isSerpApiConfigured(): boolean {
-  return Boolean(getApiKey());
-}
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -59,22 +57,6 @@ function text(value: unknown): string {
 function positiveAmount(value: unknown): number | null {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return null;
   return value;
-}
-
-/** Letters and digits only, so "Free People" and "freepeople.com" compare equal. */
-function squash(value: string): string {
-  return value.toLowerCase().replace(/[^a-z0-9]/g, '');
-}
-
-function words(value: string): string {
-  return value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-}
-
-/** The brand part of a host: "www.freepeople.com" → "freepeople". */
-export function hostBrand(productUrl: string): string {
-  const host = new URL(productUrl).hostname.replace(/^www\d*\./i, '');
-  const labels = host.split('.');
-  return labels.length > 1 ? labels[labels.length - 2] : labels[0];
 }
 
 /**
@@ -239,30 +221,6 @@ export function searchQueries(canonicalUrl: string): string[] {
   return queries;
 }
 
-function defaultFetchJson(apiKey: string): FetchJson {
-  return async (url) => {
-    let response: Response;
-    try {
-      response = await fetch(url, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      throw new Error(redactSecret(`SerpApi request failed: ${message}`, apiKey));
-    }
-    const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
-    const error = text(body.error);
-    if (error && NO_RESULTS.test(error)) return {};
-    if (!response.ok || error) {
-      throw new Error(redactSecret(`SerpApi ${response.status}: ${error || 'request failed'}`, apiKey));
-    }
-    return body;
-  };
-}
-
-function searchUrl(params: Record<string, string>, apiKey: string): string {
-  const query = new URLSearchParams({ ...params, api_key: apiKey, hl: 'en', gl: 'us' });
-  return `${SERPAPI_ENDPOINT}?${query.toString()}`;
-}
-
 /**
  * Find the requested product in Google's index. Returns null when no result is
  * that exact product page. Uses at most three SerpApi searches.
@@ -271,15 +229,15 @@ export async function lookupProductWithSerpApi(
   productUrl: string,
   deps: { apiKey?: string; fetchJson?: FetchJson } = {}
 ): Promise<SearchProductDetails | null> {
-  const apiKey = deps.apiKey ?? getApiKey();
+  const apiKey = deps.apiKey ?? getSerpApiKey();
   if (!apiKey) throw new Error('SERPAPI_KEY is not configured');
   const canonical = canonicalProductUrl(productUrl);
   if (!canonical) return null;
-  const fetchJson = deps.fetchJson ?? defaultFetchJson(apiKey);
+  const fetchJson = deps.fetchJson ?? serpApiFetcher(apiKey);
 
   let product: SearchProductDetails | null = null;
   for (const q of searchQueries(canonical)) {
-    product = productFromOrganicResults(canonical, await fetchJson(searchUrl({ engine: 'google', q, num: '10' }, apiKey)));
+    product = productFromOrganicResults(canonical, await fetchJson(serpApiUrl({ engine: 'google', q, num: '10' }, apiKey)));
     if (product) break;
   }
   if (!product) return null;
@@ -287,7 +245,7 @@ export async function lookupProductWithSerpApi(
   if (product.price > 0 && product.images.length) return product;
   const retailer = product.retailer ?? hostBrand(canonical);
   try {
-    const shopping = await fetchJson(searchUrl({ engine: 'google_shopping', q: `${product.name} ${retailer}` }, apiKey));
+    const shopping = await fetchJson(serpApiUrl({ engine: 'google_shopping', q: `${product.name} ${retailer}` }, apiKey));
     return withShoppingDetails(product, shopping);
   } catch (error) {
     // The organic result already names the product; a missing price is not a failure.

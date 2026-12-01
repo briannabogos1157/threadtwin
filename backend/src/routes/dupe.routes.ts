@@ -1,7 +1,8 @@
 import express, { Request, Response } from 'express';
 import dotenv from 'dotenv';
 import { analyzeDupePair } from '../services/openai.service';
-import { isManusConfigured } from '../services/manus.service';
+import { isSerpApiConfigured } from '../lib/serpApi';
+import { searchDupesWithSerpApi } from '../services/serpApiDupeSearch';
 import {
   isDupeSearchUnavailable,
   normalizeSearchProduct,
@@ -110,15 +111,14 @@ async function findFromBody(body: unknown, res: Response): Promise<void> {
     res.status(400).json({ error: 'An analyzed product is required' });
     return;
   }
-  if (!isManusConfigured()) {
+  if (!isSerpApiConfigured()) {
     unavailable(res);
     return;
   }
 
   try {
-    const job = await startDupeSearch(product);
-    console.log('Dupe search accepted:', job.searchId);
-    res.status(202).json(job);
+    const job = await startDupeSearch(product, searchDupesWithSerpApi);
+    res.json(job);
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Failed to find dupes';
     console.error('Error finding dupes:', message);
